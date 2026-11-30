@@ -21,7 +21,7 @@ import wandb
 from experiment import ExperimentModel
 from problems.registry import getProblem
 from utils.checkpoint import Checkpoint
-from utils.logger import WandbAlertHandler, log
+from utils.logger import DiscordAlertHandler, log
 from utils.preempt import TimeoutHandler
 from utils.RlGlue.rl_glue import AsyncRLGlue
 
@@ -94,8 +94,7 @@ async def main():
             ),
         )
 
-        # Set up wandb alert handler
-        handler = WandbAlertHandler(wandb_run)
+        handler = DiscordAlertHandler(run_name=wandb_run.name)
         logger.addHandler(handler)
 
         env = None

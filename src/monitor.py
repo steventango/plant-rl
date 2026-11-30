@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 import wandb
-from wandb.sdk.wandb_alerts import AlertLevel
+from utils.discord_alert import send_discord_alert
 
 log_dir = Path("/data/plant-rl/logs")
 log_dir.mkdir(parents=True, exist_ok=True)
@@ -87,21 +87,22 @@ class SystemMonitor:
             logger.exception(f"Failed to get system metrics from wandb: {e}")
             return pd.Series()
 
-    def send_wandb_alert(self, title: str, text: str):
-        """Send an alert using Wandb's alert system."""
+    def send_alert(self, title: str, text: str):
+        """Send a resource alert."""
         try:
-            self.wandb_run.alert(
+            send_discord_alert(
                 title=title,
                 text=text,
-                level=AlertLevel.WARN,
+                level="warn",
+                run_name=self.wandb_run.name,
             )
             logger.warning(f"ALERT: {title}")
             logger.warning(f"Details: {text}")
         except Exception as e:
-            logger.exception(f"Failed to send Wandb alert: {e}")
+            logger.exception(f"Failed to send alert: {e}")
 
     def check_memory(self, metrics: pd.Series):
-        """Check memory usage and send wandb alert if threshold exceeded."""
+        """Check memory usage and send an alert if threshold exceeded."""
         memory_percent = metrics.get("system.memory_percent", 0)
 
         if memory_percent == 0:
@@ -117,7 +118,7 @@ class SystemMonitor:
                     f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
                 )
 
-                self.send_wandb_alert(title, text)
+                self.send_alert(title, text)
                 self.memory_alert_sent = True
             logger.warning(f"Memory usage high: {memory_percent:.1f}%")
         else:
@@ -127,7 +128,7 @@ class SystemMonitor:
             logger.info(f"Memory usage normal: {memory_percent:.1f}%")
 
     def check_disk(self, metrics: pd.Series):
-        """Check disk usage and send wandb alert if threshold exceeded for any disk."""
+        """Check disk usage and send an alert if threshold exceeded for any disk."""
         # Find all disk metrics
         disk_metrics = {
             k: v
@@ -187,7 +188,7 @@ class SystemMonitor:
                     f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
                 )
 
-                self.send_wandb_alert(title, text)
+                self.send_alert(title, text)
                 self.disk_alert_sent = True
         else:
             if self.disk_alert_sent:
@@ -260,9 +261,7 @@ class SystemMonitor:
 def main():
     """Main function to run the system monitor."""
 
-    parser = argparse.ArgumentParser(
-        description="System Resource Monitor with Wandb Alerts"
-    )
+    parser = argparse.ArgumentParser(description="System Resource Monitor with Alerts")
     parser.add_argument(
         "--memory-threshold",
         type=float,

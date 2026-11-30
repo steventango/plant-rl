@@ -4,10 +4,9 @@ import time
 import numpy as np
 import pandas as pd
 import wandb.errors.errors
-from wandb.sdk.wandb_alerts import AlertLevel
-from wandb.sdk.wandb_run import Run
 
 import wandb
+from utils.discord_alert import send_discord_alert
 
 logger = logging.getLogger(__name__)
 plant_rl_logger = logging.getLogger("plant_rl")
@@ -237,43 +236,38 @@ def log(
         logger.debug(f"Logging data to wandb took {log_time:.4f} seconds")
 
 
-MAX_TITLE_LENGTH = 64
-MAX_TEXT_LENGTH = 4048
-
-
-class WandbAlertHandler(logging.Handler):
-    def __init__(self, run: Run, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.run = run
+class DiscordAlertHandler(logging.Handler):
+    def __init__(
+        self,
+        webhook_url: str | None = None,
+        run_name: str | None = None,
+        level: int = logging.NOTSET,
+    ):
+        super().__init__(level)
+        self.webhook_url = webhook_url
+        self.run_name = run_name
 
     def emit(self, record: logging.LogRecord):
         try:
             msg = self.format(record)
-            level = None
             if record.levelno >= logging.ERROR:
-                level = AlertLevel.ERROR
+                level = "error"
             elif record.levelno >= logging.WARNING:
-                level = AlertLevel.WARN
+                level = "warn"
             elif record.levelno >= logging.INFO:
-                level = AlertLevel.INFO
+                level = "info"
             else:
                 return
             parts = str(msg).split("\n", 1)
             title = parts[0]
             text = parts[1] if len(parts) > 1 else ""
-            if len(title) > MAX_TITLE_LENGTH:
-                text = f"{title[MAX_TITLE_LENGTH:]}\n{text}"
-                title = title[:MAX_TITLE_LENGTH]
-            if record.exc_info:
-                text = f"```{text}```"
-            if len(text) > MAX_TEXT_LENGTH:
-                half_length = (MAX_TEXT_LENGTH) // 2 - 3
-                text = text[:half_length] + "..." + text[-half_length:]
-            self.run.alert(
+            send_discord_alert(
                 title=title,
                 text=text,
                 level=level,
-                wait_duration=1,
+                webhook_url=self.webhook_url,
+                code_block=record.exc_info is not None,
+                run_name=self.run_name,
             )
         except RecursionError:
             raise

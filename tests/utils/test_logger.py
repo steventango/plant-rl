@@ -1,12 +1,11 @@
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from utils.logger import WandbAlertHandler, log
-from wandb.sdk.wandb_alerts import AlertLevel
+from utils.logger import DiscordAlertHandler, log
 
 
 @pytest.fixture
@@ -15,73 +14,95 @@ def mock_wandb_run():
     return run
 
 
-@pytest.fixture
-def logger():
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format="[%(asctime)s] %(levelname)s:%(name)s %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-    logger = logging.getLogger()
-    logger.setLevel(logging.DEBUG)
-    return logger
+def _isolated_logger(name: str) -> logging.Logger:
+    isolated = logging.getLogger(name)
+    isolated.handlers.clear()
+    isolated.propagate = False
+    isolated.setLevel(logging.DEBUG)
+    return isolated
 
 
-def test_wandb_alert_handler_debug(mock_wandb_run, logger):
-    handler = WandbAlertHandler(mock_wandb_run)
-    logger.addHandler(handler)
-    logger.debug("Test debug message")
-    mock_wandb_run.alert.assert_not_called()
+def test_discord_alert_handler_includes_run_name():
+    isolated = _isolated_logger("test.discord.run_name")
+    with patch("utils.logger.send_discord_alert") as mock_send:
+        isolated.addHandler(DiscordAlertHandler(run_name="amber-dawn-12"))
+        isolated.warning("Test warning message")
+        mock_send.assert_called_once_with(
+            title="Test warning message",
+            text="",
+            level="warn",
+            webhook_url=None,
+            code_block=False,
+            run_name="amber-dawn-12",
+        )
 
 
-def test_wandb_alert_handler_info(mock_wandb_run, logger):
-    handler = WandbAlertHandler(mock_wandb_run)
-    logger.addHandler(handler)
-    logger.info("Test info message")
-    mock_wandb_run.alert.assert_called_once_with(
-        title="Test info message",
-        text="",
-        level=AlertLevel.INFO,
-        wait_duration=1,
-    )
+def test_discord_alert_handler_debug():
+    isolated = _isolated_logger("test.discord.debug")
+    with patch("utils.logger.send_discord_alert") as mock_send:
+        isolated.addHandler(DiscordAlertHandler())
+        isolated.debug("Test debug message")
+        mock_send.assert_not_called()
 
 
-def test_wandb_alert_handler_warning(mock_wandb_run, logger):
-    handler = WandbAlertHandler(mock_wandb_run)
-    logger.addHandler(handler)
-    logger.warning("Test warning message")
-    mock_wandb_run.alert.assert_called_once_with(
-        title="Test warning message",
-        text="",
-        level=AlertLevel.WARN,
-        wait_duration=1,
-    )
+def test_discord_alert_handler_info():
+    isolated = _isolated_logger("test.discord.info")
+    with patch("utils.logger.send_discord_alert") as mock_send:
+        isolated.addHandler(DiscordAlertHandler())
+        isolated.info("Test info message")
+        mock_send.assert_called_once_with(
+            title="Test info message",
+            text="",
+            level="info",
+            webhook_url=None,
+            code_block=False,
+            run_name=None,
+        )
 
 
-def test_wandb_alert_handler_error(mock_wandb_run, logger):
-    handler = WandbAlertHandler(mock_wandb_run)
-    logger.addHandler(handler)
-    logger.error("Test error message")
-    mock_wandb_run.alert.assert_called_once_with(
-        title="Test error message",
-        text="",
-        level=AlertLevel.ERROR,
-        wait_duration=1,
-    )
+def test_discord_alert_handler_warning():
+    isolated = _isolated_logger("test.discord.warning")
+    with patch("utils.logger.send_discord_alert") as mock_send:
+        isolated.addHandler(DiscordAlertHandler())
+        isolated.warning("Test warning message")
+        mock_send.assert_called_once_with(
+            title="Test warning message",
+            text="",
+            level="warn",
+            webhook_url=None,
+            code_block=False,
+            run_name=None,
+        )
 
 
-def test_wandb_alert_handler_exception(mock_wandb_run, logger):
-    handler = WandbAlertHandler(mock_wandb_run)
-    logger.addHandler(handler)
-    try:
-        raise ValueError("Test exception")
-    except ValueError as e:
-        logger.exception(e)
+def test_discord_alert_handler_error():
+    isolated = _isolated_logger("test.discord.error")
+    with patch("utils.logger.send_discord_alert") as mock_send:
+        isolated.addHandler(DiscordAlertHandler())
+        isolated.error("Test error message")
+        mock_send.assert_called_once_with(
+            title="Test error message",
+            text="",
+            level="error",
+            webhook_url=None,
+            code_block=False,
+            run_name=None,
+        )
 
-    args, kwargs = mock_wandb_run.alert.call_args
+
+def test_discord_alert_handler_exception():
+    isolated = _isolated_logger("test.discord.exception")
+    with patch("utils.logger.send_discord_alert") as mock_send:
+        isolated.addHandler(DiscordAlertHandler())
+        try:
+            raise ValueError("Test exception")
+        except ValueError as e:
+            isolated.exception(e)
+
+    kwargs = mock_send.call_args.kwargs
     assert kwargs["title"] == "Test exception"
-    assert kwargs["level"] == AlertLevel.ERROR
-    assert kwargs["wait_duration"] == 1
+    assert kwargs["level"] == "error"
+    assert kwargs["code_block"] is True
     assert "ValueError: Test exception" in kwargs["text"]
     assert "Traceback (most recent call last):" in kwargs["text"]
     assert 'raise ValueError("Test exception")' in kwargs["text"]
