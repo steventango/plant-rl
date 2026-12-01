@@ -98,7 +98,7 @@ class PPOPolicy(BaseAgent):
         self._day = 0
 
         policy_dir = "ppo_explore" if policy == "explore" else "ppo_eval"
-        self._network, self._obs_norm = restore_policy(
+        self._network, self._obs_norm = self._restore_policy(
             checkpoint_path,
             policy_dir,
             self._obs_dim,
@@ -109,6 +109,10 @@ class PPOPolicy(BaseAgent):
         )
         self._action_min: float = params["action_min"]
         self._action_max: float = params["action_max"]
+
+    def _restore_policy(self, *args) -> tuple[Any, Any]:
+        """Hook for subclasses whose checkpoints use another network layout."""
+        return restore_policy(*args)
 
     def _assemble_obs(self, observation: Any) -> jnp.ndarray:
         obs = np.asarray(self.process_observation(observation), dtype=np.float32)

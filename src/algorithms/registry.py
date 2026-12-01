@@ -27,6 +27,7 @@ from algorithms.tc.tc_replay.ESARSA import ESARSA as ReplayESARSA
 from algorithms.tc.tc_replay.QL import QL as QLReplay
 from algorithms.jax.AdaptivePPOPolicy import AdaptivePPOPolicy
 from algorithms.jax.PPOPolicy import PPOPolicy
+from algorithms.jax.PPOPolicyV2 import AdaptivePPOPolicyV2, PPOPolicyV2
 
 
 def getAgent(name) -> Type[BaseAgent]:
@@ -104,6 +105,14 @@ def getAgent(name) -> Type[BaseAgent]:
 
     if name.startswith("InAC"):
         return InAC
+
+    # V2 (E25/P1+, mbrl_v2 checkpoints) before the bare prefixes, which would
+    # otherwise match "PPOPolicyV2..." and restore it with the old network.
+    if name.startswith("AdaptivePPOPolicyV2"):
+        return AdaptivePPOPolicyV2
+
+    if name.startswith("PPOPolicyV2"):
+        return PPOPolicyV2
 
     if name.startswith("AdaptivePPOPolicy"):
         return AdaptivePPOPolicy

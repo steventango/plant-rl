@@ -41,12 +41,37 @@ def _unstack(batched, i):
     return nnx.merge(graphdef, jax.tree.map(lambda x: x[i], state))
 
 
+def _is_key(x) -> bool:
+    return hasattr(x, "dtype") and jax.dtypes.issubdtype(
+        x.dtype, jax.dtypes.prng_key
+    )
+
+
 def _numpy_state(module) -> Any:
-    return jax.tree.map(np.asarray, nnx.state(module))
+    """Module state as numpy, for pickling. Typed PRNG keys (e.g. the mbrl_v2
+    ENN's bootstrap key) cannot become numpy directly; store their key data."""
+    return jax.tree.map(
+        lambda x: np.asarray(jax.random.key_data(x) if _is_key(x) else x),
+        nnx.state(module),
+    )
 
 
 def _load_state(module, state) -> None:
-    nnx.update(module, jax.tree.map(jnp.asarray, state))
+    current = nnx.state(module)
+    nnx.update(
+        module,
+        jax.tree.map(
+            lambda cur, x: (
+                jax.random.wrap_key_data(
+                    jnp.asarray(x), impl=jax.random.key_impl(cur)
+                )
+                if _is_key(cur)
+                else jnp.asarray(x)
+            ),
+            current,
+            state,
+        ),
+    )
 
 
 class AdaptivePPOPolicy(PPOPolicy):
