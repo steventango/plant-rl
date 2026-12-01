@@ -130,3 +130,69 @@ async def test_successful_cv_updates_df(chamber):
     assert list(chamber.df["pot_id"]) == ["3", "4"]
     assert chamber.df["clean_area"].tolist() == [6.0, 7.0]
     assert chamber.last_cv_time is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["detect", "propagate"])
+async def test_zero_pots_drops_tracking_state(chamber, method):
+    """A zero-pot state is dead; drop it so the next hourly run re-detects."""
+    chamber.df = pd.DataFrame()
+    if method == "detect":
+        chamber.cv_state = None
+    setattr(
+        chamber.cv_client,
+        method,
+        AsyncMock(
+            return_value={"state": {"pots": 0}, "pot_masks": [], "plant_stats": {}}
+        ),
+    )
+
+    await chamber.get_plant_stats()
+
+    assert chamber.cv_state is None
+    # Retry on the hourly schedule, not every minute: each detect adds two
+    # SAM3 sessions to the shared, 24-slot cache.
+    assert chamber.last_cv_time is not None
+
+
+@pytest.mark.asyncio
+async def test_zero_pot_retry_waits_for_next_hour(chamber, monkeypatch):
+    chamber.df = pd.DataFrame()
+    chamber.cv_state = None
+    empty = {"state": {"pots": 0}, "pot_masks": [], "plant_stats": {}}
+    chamber.cv_client.detect = AsyncMock(return_value=empty)
+
+    await chamber.get_plant_stats()
+    _pin_daylight(chamber, monkeypatch, hour=12, minute=1)
+    await chamber.get_plant_stats()
+    assert chamber.cv_client.detect.await_count == 1
+
+    _pin_daylight(chamber, monkeypatch, hour=13, minute=0)
+    await chamber.get_plant_stats()
+    assert chamber.cv_client.detect.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_pots_without_plants_keep_tracking_state(chamber):
+    chamber.cv_client.propagate = AsyncMock(
+        return_value={"state": {"pots": 64}, "pot_masks": [{}] * 64, "plant_stats": {}}
+    )
+
+    await chamber.get_plant_stats()
+
+    assert chamber.cv_state == {"pots": 64}
+
+
+def test_restore_without_plant_stats_redetects(chamber):
+    def roundtrip(env):
+        restored = PlantGrowthChamber.__new__(PlantGrowthChamber)
+        restored.__setstate__(env.__getstate__())
+        return restored
+
+    chamber.df = pd.DataFrame()
+    chamber.cv_state = {"pots": 0}
+    assert roundtrip(chamber).cv_state is None
+
+    chamber.df = _valid_df()
+    chamber.cv_state = {"pots": 64}
+    assert roundtrip(chamber).cv_state == {"pots": 64}

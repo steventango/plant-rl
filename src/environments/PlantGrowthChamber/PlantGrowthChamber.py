@@ -301,8 +301,16 @@ class PlantGrowthChamber(BaseAsyncEnvironment):
 
             self.last_cv_time = now
 
-            # Update state
-            if "state" in response:
+            # Update state. A tracking state with zero pots is dead: propagate
+            # only follows the pots it already has, so it would stay empty
+            # forever (e.g. an initial detect on a stale pre-dawn frame). Drop
+            # it so the next hourly run re-detects. Retrying on the hourly
+            # schedule, not every minute, keeps a persistently empty zone to
+            # one extra detect (two SAM3 sessions) per hour in the shared cache.
+            if "pot_masks" in response and not response["pot_masks"]:
+                logger.warning("CV found no pots; re-detecting on the next CV run")
+                self.cv_state = None
+            elif "state" in response:
                 self.cv_state = response["state"]
 
             new_df = self._plant_stats_to_df(response.get("plant_stats", {}))
@@ -608,6 +616,11 @@ class PlantGrowthChamber(BaseAsyncEnvironment):
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        # No valid plant stats yet means the saved tracking state never found
+        # anything usable; re-detect once instead of propagating it.
+        df = self.__dict__.get("df")
+        if df is None or df.empty:
+            self.cv_state = None
         self.action_session = None
         self.image_session = None
         self.cv_session = None
