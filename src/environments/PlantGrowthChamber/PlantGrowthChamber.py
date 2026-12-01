@@ -3,6 +3,7 @@ import asyncio
 import io
 import base64
 import logging
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -46,6 +47,10 @@ from environments.PlantGrowthChamber.utils import (
     create_action_session,
     create_cv_session,
     create_image_session,
+    DAILY_POLL_DEADLINE_S,
+    DAILY_POLL_HOUR,
+    DAILY_POLL_MINUTE,
+    DAILY_POLL_RETRY_INTERVAL_S,
     GET_OBSERVATION_TIMEOUT_S,
     LAN_BUDGET_S,
     mean_clean_area,
@@ -155,14 +160,14 @@ class PlantGrowthChamber(BaseAsyncEnvironment):
     async def get_raw_observation(self):
         self.time = self.get_time()
         # Hard ceiling for image fetch + optional CV within one observation.
+        timeout = GET_OBSERVATION_TIMEOUT_S
+        if self.is_daily_poll():
+            timeout += DAILY_POLL_DEADLINE_S
         try:
-            await asyncio.wait_for(
-                self._get_observation_inner(), timeout=GET_OBSERVATION_TIMEOUT_S
-            )
+            await asyncio.wait_for(self._get_observation_inner(), timeout=timeout)
         except asyncio.TimeoutError:
             logger.warning(
-                "get_observation exceeded %s s; reusing previous frame/df",
-                GET_OBSERVATION_TIMEOUT_S,
+                "get_observation exceeded %s s; reusing previous frame/df", timeout
             )
         return RawObservation(
             local_time=self.get_local_time(),
@@ -170,9 +175,71 @@ class PlantGrowthChamber(BaseAsyncEnvironment):
             dli=self.dli,
         )
 
+    def is_daily_poll(self) -> bool:
+        """True on the step the agent decides on (chamber 09:00, stamped time)."""
+        stamped = getattr(self, "time", None)
+        if stamped is None:
+            return False
+        local = stamped.astimezone(self.tz)
+        return local.hour == DAILY_POLL_HOUR and local.minute == DAILY_POLL_MINUTE
+
+    def _camera_urls(self) -> dict[str, str]:
+        urls = {}
+        if self.zone.camera_left_url:
+            urls["left"] = self.zone.camera_left_url
+        if self.zone.camera_right_url:
+            urls["right"] = self.zone.camera_right_url
+        return urls
+
+    async def _retry_missing_cameras(self, deadline_s: float) -> None:
+        """Re-fetch cameras that missed this step's LAN budget until a deadline.
+
+        Each attempt keeps the normal LAN_BUDGET_S cap and opens a fresh request,
+        so a connection stuck in an outage (TCP backoff) cannot eat the whole
+        deadline. The cameras capture on request, so a late success is still a
+        frame of this step, not a stale one.
+        """
+        deadline = time.monotonic() + deadline_s
+        attempts = 0
+        while True:
+            missing = {
+                side: url
+                for side, url in self._camera_urls().items()
+                if side not in self._fresh_sides
+            }
+            remaining = deadline - time.monotonic()
+            if not missing or remaining <= 0:
+                break
+            await asyncio.sleep(min(DAILY_POLL_RETRY_INTERVAL_S, remaining))
+            attempts += 1
+            session = await self._ensure_image_session()
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(
+                        *(
+                            self._fetch_image(session, url, side)
+                            for side, url in missing.items()
+                        )
+                    ),
+                    timeout=LAN_BUDGET_S,
+                )
+            except asyncio.TimeoutError:
+                pass
+        if attempts:
+            if missing:
+                logger.warning(
+                    "Daily poll: cameras %s still unreachable after %d retries; "
+                    "using previous frame",
+                    sorted(missing),
+                    attempts,
+                )
+            else:
+                logger.info("Daily poll: cameras recovered after %d retries", attempts)
+
     async def _get_observation_inner(self):
         # Cameras and power run in parallel under one LAN budget; CV runs after.
         # return_exceptions so a smart-plug timeout does not cancel camera fetches.
+        self._fresh_sides = set()
         lan_ok = True
         lan_error: BaseException | None = None
         try:
@@ -208,6 +275,8 @@ class PlantGrowthChamber(BaseAsyncEnvironment):
             logger.info(
                 "LAN observation (cameras + power) connectivity restored after sustained outage"
             )
+        if self.is_daily_poll():
+            await self._retry_missing_cameras(DAILY_POLL_DEADLINE_S)
         if "left" in self.images and "right" in self.images:
             self.image = np.hstack(
                 (np.array(self.images["left"]), np.array(self.images["right"]))
@@ -390,6 +459,9 @@ class PlantGrowthChamber(BaseAsyncEnvironment):
             async with session.get(url) as response:
                 image_data = await response.read()
                 self.images[side] = Image.open(io.BytesIO(image_data))
+                fresh = getattr(self, "_fresh_sides", None)
+                if fresh is not None:
+                    fresh.add(side)
                 logger.debug(f"Successfully fetched image from {url}")
                 if tracker.record_success():
                     logger.info(

@@ -12,6 +12,13 @@ ACTION_BUDGET_S = 4
 LAN_BUDGET_S = 6  # parallel camera fetch + smart-plug read
 CV_REQUEST_TIMEOUT_S = 45
 GET_OBSERVATION_TIMEOUT_S = LAN_BUDGET_S + CV_REQUEST_TIMEOUT_S
+# At the daily poll (chamber 09:00) a camera that misses LAN_BUDGET_S is
+# retried until this deadline instead of falling back to the previous frame.
+# A nightly network outage at 07:00 UTC has lasted up to ~3 min.
+DAILY_POLL_HOUR = 9
+DAILY_POLL_MINUTE = 0
+DAILY_POLL_DEADLINE_S = 300
+DAILY_POLL_RETRY_INTERVAL_S = 5
 
 
 async def _create_session(*, attempts: int, total_timeout: float) -> RetryClient:
