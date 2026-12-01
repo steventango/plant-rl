@@ -1,0 +1,19 @@
+{
+    "agent": "Sequence_z08",
+    "problem": "PlantGrowthChamber",
+    "total_steps": 40320,
+    "episode_cutoff": -1,
+    "metaParameters": {
+        "environment": {
+            "zone": "alliance-zone08",
+            "timezone": "Etc/GMT-2",
+            "action": "blue_purple_red",
+            "enable_cv_pipeline": false
+        },
+        "timezone": "Etc/GMT-2",
+        "enforce_night": true,
+        "flash_photography": true,
+        "action_timestep": 720,
+        "actions": "[-0.6892, -0.6497, -0.5205, -0.3281, -0.0882, 0.128, 0.2785, 0.3563, 0.3699, 0.3759, 0.3539, 0.2355, -0.35, -1.0]"
+    }
+}
