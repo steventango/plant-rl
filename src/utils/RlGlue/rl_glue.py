@@ -1,9 +1,7 @@
 import asyncio  # type: ignore
 import json
 import logging
-import shutil
 import time
-import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +12,7 @@ from RlGlue import RlGlue
 from RlGlue.environment import BaseEnvironment
 from RlGlue.rl_glue import Interaction
 
+from utils import raw_dataset
 from utils.logger import expand
 from utils.RlGlue.agent import BaseAgent, BaseAsyncAgent
 from utils.RlGlue.environment import BaseAsyncEnvironment
@@ -149,9 +148,7 @@ class AsyncRLGlue:
 
         return is_terminal
 
-    def append_csv(
-        self, chk, raw_csv_path: Path, img_name: str, interaction: Interaction
-    ):
+    def append_row(self, chk, raw_path: Path, img_name: str, interaction: Interaction):
         def _normalize_csv_value(value: Any) -> Any:
             if isinstance(value, np.ndarray):
                 if value.ndim == 0:
@@ -232,23 +229,10 @@ class AsyncRLGlue:
                 left_on=["frame"],
                 right_on=["frame"],
             )
-        if raw_csv_path.exists():
-            logger.debug(f"{raw_csv_path} exists, reading")
-            df_old = pd.read_csv(raw_csv_path)
-            with warnings.catch_warnings():
-                warnings.filterwarnings(
-                    "ignore",
-                    message="The behavior of DataFrame concatenation with empty or all-NA entries is deprecated.",
-                    category=FutureWarning,
-                )
-            logger.debug("Concatenating old and new DataFrames")
-            df = pd.concat([df_old, df], ignore_index=True)
-        logger.debug(f"Saving DataFrame to {raw_csv_path}")
-        raw_csv_path_tmp = raw_csv_path.with_suffix(".tmp.csv")
-        df.to_csv(raw_csv_path_tmp, index=False)
-        shutil.move(raw_csv_path_tmp, raw_csv_path)
+        logger.debug(f"Appending to {raw_path}")
+        raw_dataset.append_rows(raw_path, df)
         end_time = time.time()
-        logger.debug(f"append_csv took {end_time - start_time:.4f} seconds")
+        logger.debug(f"append_row took {end_time - start_time:.4f} seconds")
 
     def save_images(self, dataset_path: Path, save_keys: set[str]):
         start_time = time.time()
@@ -274,10 +258,12 @@ class AsyncRLGlue:
         if dt.minute % 5 != 0:  # type: ignore
             return
         img_name = self.save_images(self.dataset_path, self.images_save_keys)
-        date = dt.date()
-        date_isoformat = date.isoformat()
-        raw_csv_path = self.dataset_path / f"raw_{date_isoformat}.csv"
-        self.append_csv(None, raw_csv_path, img_name, self.last_interaction)  # type: ignore
+        self.append_row(
+            None,
+            raw_dataset.raw_path(self.dataset_path, dt.date()),
+            img_name,
+            self.last_interaction,  # type: ignore
+        )
 
 
 class LoggingRlGlue(RlGlue):
