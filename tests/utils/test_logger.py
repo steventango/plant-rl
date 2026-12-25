@@ -101,11 +101,7 @@ def test_log_function_with_real_env(mock_wandb_run):
     env = MagicMock()
     env.time.minute = 0
     env.image = np.zeros((10, 10, 3), dtype=np.uint8)
-    env.images = {"warped": env.image}
-    env.detections.xyxy = np.array([[0, 0, 1, 1]])
-    env.detections.confidence = np.array([0.5])
-    env.detections.class_id = np.array([0])
-    env.detections.mask = np.zeros((1, 1), dtype=bool)
+    env.images = {}
     glue = MagicMock()
     s = {"state_key": "state_value"}
     a = {"action_key": "action_value"}
